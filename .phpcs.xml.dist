@@ -1,0 +1,65 @@
+<?xml version="1.0"?>
+<ruleset name="WordPress Product Updater">
+	<description>Apply WordPress Coding Standards to the updater payload and tests.</description>
+
+	<arg name="extensions" value="php"/>
+	<arg name="cache"/>
+	<ini name="memory_limit" value="256M"/>
+	<arg name="basepath" value="./"/>
+	<arg name="parallel" value="20"/>
+	<arg value="ps"/>
+
+	<file>updater</file>
+	<file>tests</file>
+
+	<rule ref="WordPress.WP.I18n">
+		<properties>
+			<property name="text_domain" type="array">
+				<element value="default"/>
+			</property>
+		</properties>
+	</rule>
+
+	<rule ref="WordPress-Core"/>
+	<rule ref="Generic.CodeAnalysis.EmptyStatement"/>
+
+	<rule ref="WordPress.PHP.YodaConditions.NotYoda">
+		<type>warning</type>
+	</rule>
+	<rule ref="WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase">
+		<type>warning</type>
+	</rule>
+
+	<exclude-pattern>/vendor/*</exclude-pattern>
+
+	<rule ref="Generic.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition">
+		<exclude-pattern>*</exclude-pattern>
+	</rule>
+
+	<rule ref="WordPress.Files.FileName">
+		<exclude-pattern>*</exclude-pattern>
+	</rule>
+
+	<!-- PHPUnit test methods keep the existing snake_case names. -->
+	<rule ref="WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid">
+		<exclude-pattern>tests/*</exclude-pattern>
+	</rule>
+	<rule ref="WordPress.NamingConventions.ValidFunctionName.FunctionDoubleUnderscore">
+		<exclude-pattern>tests/*</exclude-pattern>
+	</rule>
+	<rule ref="WordPress.WP.GlobalVariablesOverride">
+		<exclude-pattern>tests/*</exclude-pattern>
+	</rule>
+	<rule ref="Generic.Files.OneObjectStructurePerFile">
+		<exclude-pattern>tests/stubs.php</exclude-pattern>
+	</rule>
+	<rule ref="Squiz.Commenting.FunctionComment.Missing">
+		<exclude-pattern>tests/stubs.php</exclude-pattern>
+	</rule>
+	<rule ref="Squiz.Commenting.FunctionComment.MissingParamTag">
+		<exclude-pattern>tests/stubs.php</exclude-pattern>
+	</rule>
+	<rule ref="Generic.Commenting.DocComment.MissingShort">
+		<exclude-pattern>tests/stubs.php</exclude-pattern>
+	</rule>
+</ruleset>

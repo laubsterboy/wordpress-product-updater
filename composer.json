@@ -1,0 +1,31 @@
+{
+	"name": "laubsterboy/wordpress-product-updater",
+	"type": "library",
+	"description": "Build-time drop-in updater for WordPress themes and plugins.",
+	"keywords": [
+		"WordPress",
+		"updater",
+		"plugin",
+		"theme"
+	],
+	"homepage": "https://github.com/laubsterboy/wordpress-product-updater",
+	"license": "GPL-3.0-or-later",
+	"require": {
+		"php": ">=8.1"
+	},
+	"require-dev": {
+		"dealerdirect/phpcodesniffer-composer-installer": "^1.0",
+		"phpunit/phpunit": "^10.5",
+		"wp-coding-standards/wpcs": "^3.1"
+	},
+	"scripts": {
+		"phpcs": "phpcs",
+		"test": "phpunit --do-not-cache-result"
+	},
+	"config": {
+		"allow-plugins": {
+			"dealerdirect/phpcodesniffer-composer-installer": true
+		},
+		"sort-packages": true
+	}
+}
