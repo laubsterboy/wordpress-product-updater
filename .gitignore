@@ -1,0 +1,24 @@
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Mac OS X
+.DS_Store
+._*
+
+# Editors
+/.idea
+.vscode
+
+# Composer
+/vendor/
+composer.phar
+
+# PHPUnit
+.phpunit.cache
+.phpunit.result.cache
+
+# PHPCS
+.phpcs-cache
