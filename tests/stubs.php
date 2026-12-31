@@ -259,6 +259,10 @@ function delete_site_transient( $key ) {
  * @return string
  */
 function site_url() {
+	if ( isset( $GLOBALS['infinitum_test_site_url'] ) && is_string( $GLOBALS['infinitum_test_site_url'] ) && '' !== $GLOBALS['infinitum_test_site_url'] ) {
+		return $GLOBALS['infinitum_test_site_url'];
+	}
+
 	return 'https://customer-site.com';
 }
 
@@ -413,11 +417,77 @@ function home_url( $path = '', $scheme = null ) {
 	unset( $scheme );
 
 	$base = 'https://customer-site.com';
+	if ( isset( $GLOBALS['infinitum_test_home_url'] ) && is_string( $GLOBALS['infinitum_test_home_url'] ) && '' !== $GLOBALS['infinitum_test_home_url'] ) {
+		$base = $GLOBALS['infinitum_test_home_url'];
+	}
 	if ( ! is_string( $path ) || '' === $path ) {
 		return $base;
 	}
 
 	return $base . '/' . ltrim( $path, '/' );
+}
+
+/**
+ * Whether this install is a network.
+ *
+ * @return bool
+ */
+function is_multisite() {
+	return ! empty( $GLOBALS['infinitum_test_multisite'] );
+}
+
+/**
+ * Whether the current screen is Network Admin.
+ *
+ * @return bool
+ */
+function is_network_admin() {
+	return ! empty( $GLOBALS['infinitum_test_network_admin'] );
+}
+
+/**
+ * Network home URL.
+ *
+ * @param string $path   Optional path.
+ * @param string $scheme Unused scheme.
+ * @return string
+ */
+function network_home_url( $path = '', $scheme = null ) {
+	unset( $scheme );
+
+	$base = 'https://customer-site.com';
+	if ( isset( $GLOBALS['infinitum_test_network_home_url'] ) && is_string( $GLOBALS['infinitum_test_network_home_url'] ) && '' !== $GLOBALS['infinitum_test_network_home_url'] ) {
+		$base = $GLOBALS['infinitum_test_network_home_url'];
+	}
+	if ( ! is_string( $path ) || '' === $path ) {
+		return $base;
+	}
+
+	return $base . '/' . ltrim( $path, '/' );
+}
+
+/**
+ * Whether a plugin is active for the network.
+ *
+ * @param string $plugin Plugin basename.
+ * @return bool
+ */
+function is_plugin_active_for_network( $plugin ) {
+	$active = isset( $GLOBALS['infinitum_test_network_plugins'] ) && is_array( $GLOBALS['infinitum_test_network_plugins'] )
+		? $GLOBALS['infinitum_test_network_plugins']
+		: array();
+
+	return is_string( $plugin ) && in_array( $plugin, $active, true );
+}
+
+/**
+ * Network Admin URL.
+ *
+ * @param string $path Admin path.
+ * @return string
+ */
+function network_admin_url( $path = '' ) {
+	return 'https://customer-site.com/wp-admin/network/' . ltrim( (string) $path, '/' );
 }
 
 /**
@@ -430,7 +500,19 @@ function home_url( $path = '', $scheme = null ) {
 function admin_url( $path = '', $scheme = 'admin' ) {
 	unset( $scheme );
 
-	return 'https://customer-site.com/wp-admin/' . ltrim( (string) $path, '/' );
+	$base = 'https://customer-site.com';
+	if ( isset( $GLOBALS['infinitum_test_home_url'] ) && is_string( $GLOBALS['infinitum_test_home_url'] ) && '' !== $GLOBALS['infinitum_test_home_url'] ) {
+		$parsed = parse_url( $GLOBALS['infinitum_test_home_url'] );
+		if ( is_array( $parsed ) && ! empty( $parsed['host'] ) ) {
+			$scheme_part = isset( $parsed['scheme'] ) ? $parsed['scheme'] : 'https';
+			$base        = $scheme_part . '://' . $parsed['host'];
+			if ( ! empty( $parsed['port'] ) ) {
+				$base .= ':' . $parsed['port'];
+			}
+		}
+	}
+
+	return $base . '/wp-admin/' . ltrim( (string) $path, '/' );
 }
 
 /**
@@ -596,7 +678,7 @@ function wp_safe_redirect( $location, $status = 302, $by = 'WordPress' ) {
  * @return string
  */
 function wp_validate_redirect( $location, $fallback = '' ) {
-	if ( ! is_string( $location ) || ! str_starts_with( $location, 'https://customer-site.com/wp-admin/' ) ) {
+	if ( ! is_string( $location ) || ! str_contains( $location, '/wp-admin/' ) ) {
 		return $fallback;
 	}
 
@@ -703,6 +785,63 @@ function update_option( $option, $value, $autoload = null ) {
  */
 function delete_option( $option ) {
 	unset( $GLOBALS['infinitum_test_options'][ $option ] );
+
+	return true;
+}
+
+/**
+ * Read a network option.
+ *
+ * @param string $option   Option name.
+ * @param mixed  $fallback Default.
+ * @return mixed
+ */
+function get_site_option( $option, $fallback = false ) {
+	if ( isset( $GLOBALS['infinitum_test_site_options'][ $option ] ) ) {
+		return $GLOBALS['infinitum_test_site_options'][ $option ];
+	}
+
+	return $fallback;
+}
+
+/**
+ * Add a network option.
+ *
+ * @param string $option Option name.
+ * @param mixed  $value  Value.
+ * @return bool
+ */
+function add_site_option( $option, $value = '' ) {
+	if ( isset( $GLOBALS['infinitum_test_site_options'][ $option ] ) ) {
+		return false;
+	}
+
+	$GLOBALS['infinitum_test_site_options'][ $option ] = $value;
+
+	return true;
+}
+
+/**
+ * Update a network option.
+ *
+ * @param string $option Option name.
+ * @param mixed  $value  Value.
+ * @return bool
+ */
+function update_site_option( $option, $value ) {
+	$GLOBALS['infinitum_test_site_options'][ $option ] = $value;
+
+	return true;
+}
+
+/**
+ * Delete a network option.
+ *
+ * @param string $option Option name.
+ * @return bool
+ */
+function delete_site_option( $option ) {
+	unset( $GLOBALS['infinitum_test_site_options'][ $option ] );
 
 	return true;
 }
@@ -821,6 +960,31 @@ function add_options_page( $page_title, $menu_title, $capability, $menu_slug, $c
 
 	$GLOBALS['infinitum_test_admin_pages'][] = array(
 		'parent'     => 'options-general.php',
+		'page_title' => $page_title,
+		'menu_title' => $menu_title,
+		'capability' => $capability,
+		'menu_slug'  => $menu_slug,
+	);
+
+	return $menu_slug;
+}
+
+/**
+ * Record a Network Admin submenu page.
+ *
+ * @param string   $parent_slug Parent slug.
+ * @param string   $page_title  Page title.
+ * @param string   $menu_title  Menu title.
+ * @param string   $capability  Capability.
+ * @param string   $menu_slug   Slug.
+ * @param callable $callback    Unused callback.
+ * @return string
+ */
+function add_submenu_page( $parent_slug, $page_title, $menu_title, $capability, $menu_slug, $callback = '' ) {
+	unset( $callback );
+
+	$GLOBALS['infinitum_test_admin_pages'][] = array(
+		'parent'     => $parent_slug,
 		'page_title' => $page_title,
 		'menu_title' => $menu_title,
 		'capability' => $capability,

@@ -15,6 +15,7 @@ require_once $updater_dir . '/http-client.php';
 require_once $updater_dir . '/wordpress-http-client.php';
 require_once $updater_dir . '/update-cache.php';
 require_once $updater_dir . '/wordpress-update-cache.php';
+require_once $updater_dir . '/site-context.php';
 require_once $updater_dir . '/license-store.php';
 require_once $updater_dir . '/update-client.php';
 require_once $updater_dir . '/license-admin.php';

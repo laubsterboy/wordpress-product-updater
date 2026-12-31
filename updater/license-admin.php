@@ -110,34 +110,61 @@ class License_Admin {
 		add_action( 'admin_post_' . $this->post_action(), array( $this, 'handle_post' ) );
 		add_action( 'admin_post_' . $this->dismiss_action(), array( $this, 'handle_dismiss' ) );
 		add_action( 'admin_notices', array( $this, 'render_notice' ) );
+		if ( Site_Context::is_multisite() ) {
+			add_action( 'network_admin_notices', array( $this, 'render_notice' ) );
+		}
 
 		if ( $this->config->license_page() ) {
 			add_action( 'admin_menu', array( $this, 'register_menu' ) );
+			if ( Site_Context::is_multisite() ) {
+				add_action( 'network_admin_menu', array( $this, 'register_network_menu' ) );
+			}
 		}
 	}
 
 	/**
 	 * Add the Updates submenu.
 	 *
-	 * Themes use Appearance. Plugins use Settings. Both require manage_options
-	 * because the license key is a site credential.
+	 * Themes use Appearance. Plugins use Settings. Single sites require
+	 * manage_options. Multisite requires manage_network_options because the
+	 * license is a network credential. The site-admin menu stays registered
+	 * on multisite so a super admin can open it on a subsite where a
+	 * per-site plugin is active and Network Admin did not load that plugin.
 	 *
 	 * @since 1.10.0
 	 *
 	 * @return void
 	 */
 	public function register_menu() {
-		$title = $this->page_title();
-		$slug  = $this->page_slug();
+		$title      = $this->page_title();
+		$slug       = $this->page_slug();
+		$capability = Site_Context::license_capability();
 
 		if ( Config::TYPE_PLUGIN === $this->config->type() && function_exists( 'add_options_page' ) ) {
-			add_options_page( $title, $title, 'manage_options', $slug, array( $this, 'render_page' ) );
+			add_options_page( $title, $title, $capability, $slug, array( $this, 'render_page' ) );
 			return;
 		}
 
 		if ( function_exists( 'add_theme_page' ) ) {
-			add_theme_page( $title, $title, 'manage_options', $slug, array( $this, 'render_page' ) );
+			add_theme_page( $title, $title, $capability, $slug, array( $this, 'render_page' ) );
 		}
+	}
+
+	/**
+	 * Add the Updates submenu in Network Admin.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return void
+	 */
+	public function register_network_menu() {
+		if ( ! function_exists( 'add_submenu_page' ) ) {
+			return;
+		}
+
+		$title  = $this->page_title();
+		$parent = Config::TYPE_PLUGIN === $this->config->type() ? 'settings.php' : 'themes.php';
+		add_submenu_page( $parent, $title, $title, Site_Context::license_capability(), $this->page_slug(), array( $this, 'render_page' ) );
 	}
 
 	/**
@@ -330,7 +357,11 @@ class License_Admin {
 		echo ' autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="255" required="required"';
 		echo ' aria-describedby="' . esc_attr( $hint ) . '" /></p>';
 		echo '<p id="' . esc_attr( $hint ) . '" class="description">';
-		echo esc_html( $this->t( 'The key is stored on this site and is only sent to the update server with license and update checks.' ) );
+		echo esc_html(
+			Site_Context::is_multisite()
+				? $this->t( 'The key is stored for this network and is only sent to the update server with license and update checks.' )
+				: $this->t( 'The key is stored on this site and is only sent to the update server with license and update checks.' )
+		);
 		echo '</p>';
 		echo '<p><button type="submit" class="button button-primary">' . esc_html( $this->t( 'Save' ) ) . '</button>';
 		if ( is_array( $record ) ) {
@@ -460,6 +491,11 @@ class License_Admin {
 		}
 
 		$this->licenses->save_result( $key, $result, false );
+		if ( ! empty( $result['valid'] ) ) {
+			$environment = $this->environment();
+			$site_url    = isset( $environment['site_url'] ) && is_string( $environment['site_url'] ) ? $environment['site_url'] : '';
+			$this->licenses->remember_host( Site_Context::hostname( $site_url ) );
+		}
 		$this->client->clear();
 
 		if ( ! empty( $result['valid'] ) ) {
@@ -492,7 +528,7 @@ class License_Admin {
 
 		try {
 			if ( '' !== $key ) {
-				$result = $this->client->deactivate_license( $key, $this->environment() );
+				$result = $this->deactivate_known_hosts( $key );
 			} else {
 				$result['deactivated'] = true;
 			}
@@ -509,16 +545,77 @@ class License_Admin {
 		}
 
 		if ( isset( $result['code'] ) && 'insecure_url' === $result['code'] ) {
-			$this->finish( $redirect, $this->t( 'License removed from this site. The license server must use HTTPS, so this site may still be using a license slot.' ) );
+			$this->finish( $redirect, $this->removed_locally_message( $this->t( 'The license server must use HTTPS, so this site may still be using a license slot.' ) ) );
 			return;
 		}
 
 		if ( empty( $result['answered'] ) ) {
-			$this->finish( $redirect, $this->t( 'License removed from this site. The store could not be reached, so this site may still be using a license slot.' ) );
+			$this->finish( $redirect, $this->removed_locally_message( $this->t( 'The store could not be reached, so this site may still be using a license slot.' ) ) );
 			return;
 		}
 
-		$this->finish( $redirect, $this->t( 'License removed from this site. The store did not confirm that this site was deactivated, so a license slot may still be in use.' ) );
+		$this->finish( $redirect, $this->removed_locally_message( $this->t( 'The store did not confirm that this site was deactivated, so a license slot may still be in use.' ) ) );
+	}
+
+	/**
+	 * Deactivate every hostname this network recorded, then the current URL.
+	 *
+	 * A per-site plugin can occupy one seat per subdomain. Removing the
+	 * network license has to free those seats, not only the current site.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param string $key License key.
+	 * @return array<string,mixed>
+	 */
+	private function deactivate_known_hosts( $key ) {
+		$environment  = $this->environment();
+		$record       = $this->licenses->read();
+		$hosts        = is_array( $record ) && isset( $record['hosts'] ) && is_array( $record['hosts'] ) ? $record['hosts'] : array();
+		$current      = isset( $environment['site_url'] ) && is_string( $environment['site_url'] ) ? $environment['site_url'] : '';
+		$current_host = Site_Context::hostname( $current );
+		if ( '' !== $current_host && ! in_array( $current_host, $hosts, true ) ) {
+			$hosts[] = $current_host;
+		}
+
+		if ( array() === $hosts ) {
+			return $this->client->deactivate_license( $key, $environment );
+		}
+
+		$scheme = 'https';
+		$parts  = function_exists( 'wp_parse_url' ) ? wp_parse_url( $current ) : parse_url( $current );
+		if ( is_array( $parts ) && isset( $parts['scheme'] ) && 'http' === strtolower( (string) $parts['scheme'] ) ) {
+			$scheme = 'http';
+		}
+
+		$combined = array(
+			'answered'    => true,
+			'deactivated' => true,
+			'code'        => '',
+		);
+
+		foreach ( $hosts as $host ) {
+			if ( ! is_string( $host ) || '' === $host ) {
+				continue;
+			}
+
+			$one             = $environment;
+			$one['site_url'] = ( '' !== $current_host && hash_equals( $current_host, $host ) && '' !== $current )
+				? $current
+				: $scheme . '://' . $host;
+			$result          = $this->client->deactivate_license( $key, $one );
+			if ( empty( $result['answered'] ) ) {
+				$combined['answered'] = false;
+			}
+			if ( empty( $result['deactivated'] ) ) {
+				$combined['deactivated'] = false;
+			}
+			if ( isset( $result['code'] ) && is_string( $result['code'] ) && '' !== $result['code'] ) {
+				$combined['code'] = $result['code'];
+			}
+		}
+
+		return $combined;
 	}
 
 	/**
@@ -549,8 +646,8 @@ class License_Admin {
 	/**
 	 * Runtime values for a license request.
 	 *
-	 * site_url is home_url() unless the host already supplied one. The license
-	 * key is not added here.
+	 * site_url is the network or site identity URL unless the host already
+	 * supplied one. The license key is not added here.
 	 *
 	 * @since 1.10.0
 	 *
@@ -571,7 +668,7 @@ class License_Admin {
 		}
 
 		if ( ! isset( $provided['site_url'] ) || ! is_string( $provided['site_url'] ) || '' === $provided['site_url'] ) {
-			$provided['site_url'] = $this->home_url_value();
+			$provided['site_url'] = Site_Context::site_url( $this->config );
 		}
 
 		if ( ! array_key_exists( 'allow_insecure', $provided ) ) {
@@ -579,25 +676,6 @@ class License_Admin {
 		}
 
 		return $provided;
-	}
-
-	/**
-	 * Public home URL, without a path.
-	 *
-	 * @since 1.10.0
-	 *
-	 * @return string
-	 */
-	private function home_url_value() {
-		if ( function_exists( 'home_url' ) ) {
-			return (string) home_url();
-		}
-
-		if ( function_exists( 'site_url' ) ) {
-			return (string) site_url();
-		}
-
-		return '';
 	}
 
 	/**
@@ -689,8 +767,13 @@ class License_Admin {
 	 * @return string
 	 */
 	private function page_url() {
-		$parent = Config::TYPE_PLUGIN === $this->config->type() ? 'options-general.php' : 'themes.php';
-		$base   = function_exists( 'admin_url' ) ? admin_url( $parent ) : $parent;
+		if ( $this->in_network_admin() ) {
+			$parent = Config::TYPE_PLUGIN === $this->config->type() ? 'settings.php' : 'themes.php';
+			$base   = function_exists( 'network_admin_url' ) ? network_admin_url( $parent ) : $parent;
+		} else {
+			$parent = Config::TYPE_PLUGIN === $this->config->type() ? 'options-general.php' : 'themes.php';
+			$base   = function_exists( 'admin_url' ) ? admin_url( $parent ) : $parent;
+		}
 		if ( function_exists( 'add_query_arg' ) ) {
 			return add_query_arg( 'page', $this->page_slug(), $base );
 		}
@@ -708,6 +791,15 @@ class License_Admin {
 	private function form_url() {
 		if ( $this->config->license_page() ) {
 			return $this->page_url();
+		}
+
+		if ( $this->in_network_admin() && function_exists( 'network_admin_url' ) && isset( $GLOBALS['pagenow'] ) && is_string( $GLOBALS['pagenow'] ) ) {
+			$url  = network_admin_url( $GLOBALS['pagenow'] );
+			$page = $this->query_text( 'page' );
+			if ( '' !== $page && function_exists( 'add_query_arg' ) && function_exists( 'sanitize_key' ) ) {
+				$url = add_query_arg( 'page', sanitize_key( $page ), $url );
+			}
+			return $url;
 		}
 
 		if ( function_exists( 'admin_url' ) && isset( $GLOBALS['pagenow'] ) && is_string( $GLOBALS['pagenow'] ) ) {
@@ -747,6 +839,10 @@ class License_Admin {
 	 * @return string
 	 */
 	private function post_url() {
+		if ( $this->in_network_admin() && function_exists( 'network_admin_url' ) ) {
+			return network_admin_url( 'admin-post.php' );
+		}
+
 		if ( function_exists( 'admin_url' ) ) {
 			return admin_url( 'admin-post.php' );
 		}
@@ -781,7 +877,38 @@ class License_Admin {
 	 * @return string
 	 */
 	private function admin_home() {
+		if ( $this->in_network_admin() && function_exists( 'network_admin_url' ) ) {
+			return network_admin_url();
+		}
+
 		return function_exists( 'admin_url' ) ? admin_url() : '';
+	}
+
+	/**
+	 * Whether the current request is a Network Admin screen.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return bool
+	 */
+	private function in_network_admin() {
+		return Site_Context::is_multisite() && function_exists( 'is_network_admin' ) && is_network_admin();
+	}
+
+	/**
+	 * Message used when the local record was deleted without a confirmed deactivation.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param string $detail Follow-up sentence.
+	 * @return string
+	 */
+	private function removed_locally_message( $detail ) {
+		$lead = Site_Context::is_multisite()
+			? $this->t( 'License removed from this network.' )
+			: $this->t( 'License removed from this site.' );
+
+		return $lead . ' ' . $detail;
 	}
 
 	/**
@@ -921,7 +1048,7 @@ class License_Admin {
 	 * @return bool
 	 */
 	private function user_can() {
-		return function_exists( 'current_user_can' ) && current_user_can( 'manage_options' );
+		return function_exists( 'current_user_can' ) && current_user_can( Site_Context::license_capability() );
 	}
 
 	/**

@@ -126,6 +126,7 @@ if ( ! function_exists( 'product_manager_client_updater_v1_load_classes' ) ) {
 			'wordpress-http-client.php',
 			'update-cache.php',
 			'wordpress-update-cache.php',
+			'site-context.php',
 			'license-store.php',
 			'update-client.php',
 			'license-admin.php',

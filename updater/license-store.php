@@ -2,8 +2,9 @@
 /**
  * Stored license for one Product Manager client.
  *
- * The license key is a credential. It is kept in a non-autoloaded option and
- * is never written into cache keys, query strings, or log messages.
+ * The license key is a credential. It is kept in a non-autoloaded option on a
+ * single site, or in a network option on multisite, and is never written into
+ * cache keys, query strings, or log messages.
  *
  * @package ProductManagerClientUpdater
  * @since   1.10.0
@@ -63,11 +64,7 @@ class License_Store {
 	 * @return array<string,mixed>|null
 	 */
 	public function read() {
-		if ( ! function_exists( 'get_option' ) ) {
-			return null;
-		}
-
-		$value = get_option( $this->option_name(), false );
+		$value = $this->read_raw();
 		if ( ! is_array( $value ) ) {
 			return null;
 		}
@@ -146,6 +143,12 @@ class License_Store {
 	public function save_result( $key, array $result, $update_error = false ) {
 		$checked = isset( $result['checked_at'] ) ? (int) $result['checked_at'] : time();
 
+		$current = $this->read();
+		$hosts   = array();
+		if ( is_array( $current ) && isset( $current['key'], $current['hosts'] ) && $current['key'] === $key && is_array( $current['hosts'] ) ) {
+			$hosts = $current['hosts'];
+		}
+
 		$this->write(
 			array(
 				'key'          => $key,
@@ -156,8 +159,63 @@ class License_Store {
 				'checked_at'   => $checked,
 				'message'      => isset( $result['message'] ) ? $result['message'] : '',
 				'update_error' => $update_error,
+				'hosts'        => $hosts,
 			)
 		);
+	}
+
+	/**
+	 * Remember a hostname that the license server accepted for this key.
+	 *
+	 * Hostnames are not secrets. They let a per-site plugin notice that a
+	 * second subdomain still needs its own validate call.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param string $hostname Canonical hostname.
+	 * @return void
+	 */
+	public function remember_host( $hostname ) {
+		$hostname = is_string( $hostname ) ? strtolower( trim( $hostname ) ) : '';
+		if ( '' === $hostname ) {
+			return;
+		}
+
+		$record = $this->read();
+		if ( ! is_array( $record ) ) {
+			return;
+		}
+
+		$hosts = isset( $record['hosts'] ) && is_array( $record['hosts'] ) ? $record['hosts'] : array();
+		if ( in_array( $hostname, $hosts, true ) ) {
+			return;
+		}
+
+		$hosts[]         = $hostname;
+		$record['hosts'] = $hosts;
+		$this->write( $record );
+	}
+
+	/**
+	 * Whether this hostname has already been validated for the saved key.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param string $hostname Canonical hostname.
+	 * @return bool
+	 */
+	public function has_host( $hostname ) {
+		$hostname = is_string( $hostname ) ? strtolower( trim( $hostname ) ) : '';
+		if ( '' === $hostname ) {
+			return false;
+		}
+
+		$record = $this->read();
+		if ( ! is_array( $record ) || empty( $record['hosts'] ) || ! is_array( $record['hosts'] ) ) {
+			return false;
+		}
+
+		return in_array( $hostname, $record['hosts'], true );
 	}
 
 	/**
@@ -188,8 +246,16 @@ class License_Store {
 	 * @return void
 	 */
 	public function delete() {
+		$name = $this->option_name();
+		if ( Site_Context::uses_network_storage() ) {
+			if ( function_exists( 'delete_site_option' ) ) {
+				delete_site_option( $name );
+			}
+			return;
+		}
+
 		if ( function_exists( 'delete_option' ) ) {
-			delete_option( $this->option_name() );
+			delete_option( $name );
 		}
 	}
 
@@ -237,17 +303,59 @@ class License_Store {
 	 */
 	private function write( array $record ) {
 		$clean = $this->normalize( $record );
-		if ( null === $clean || ! function_exists( 'get_option' ) || ! function_exists( 'add_option' ) || ! function_exists( 'update_option' ) ) {
+		if ( null === $clean ) {
 			return;
 		}
 
 		$name = $this->option_name();
+		if ( Site_Context::uses_network_storage() ) {
+			if ( ! function_exists( 'get_site_option' ) || ! function_exists( 'add_site_option' ) || ! function_exists( 'update_site_option' ) ) {
+				return;
+			}
+
+			if ( false === get_site_option( $name, false ) ) {
+				add_site_option( $name, $clean );
+				return;
+			}
+
+			update_site_option( $name, $clean );
+			return;
+		}
+
+		if ( ! function_exists( 'get_option' ) || ! function_exists( 'add_option' ) || ! function_exists( 'update_option' ) ) {
+			return;
+		}
+
 		if ( false === get_option( $name, false ) ) {
 			add_option( $name, $clean, '', false );
 			return;
 		}
 
 		update_option( $name, $clean, false );
+	}
+
+	/**
+	 * Raw stored value from the site or network options table.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return mixed
+	 */
+	private function read_raw() {
+		$name = $this->option_name();
+		if ( Site_Context::uses_network_storage() ) {
+			if ( ! function_exists( 'get_site_option' ) ) {
+				return false;
+			}
+
+			return get_site_option( $name, false );
+		}
+
+		if ( ! function_exists( 'get_option' ) ) {
+			return false;
+		}
+
+		return get_option( $name, false );
 	}
 
 	/**
@@ -296,6 +404,23 @@ class License_Store {
 			$checked = 0;
 		}
 
+		$hosts = array();
+		if ( isset( $record['hosts'] ) && is_array( $record['hosts'] ) ) {
+			foreach ( $record['hosts'] as $host ) {
+				if ( ! is_string( $host ) ) {
+					continue;
+				}
+				$host = strtolower( trim( $host ) );
+				if ( '' === $host || strlen( $host ) > 191 ) {
+					continue;
+				}
+				if ( 1 !== preg_match( '/^[a-z0-9](?:[a-z0-9.-]{0,188}[a-z0-9])?(?::[0-9]{1,5})?$/', $host ) ) {
+					continue;
+				}
+				$hosts[ $host ] = $host;
+			}
+		}
+
 		return array(
 			'key'          => $key,
 			'valid'        => ! empty( $record['valid'] ),
@@ -305,6 +430,7 @@ class License_Store {
 			'checked_at'   => $checked,
 			'message'      => $message,
 			'update_error' => ! empty( $record['update_error'] ) && empty( $record['valid'] ),
+			'hosts'        => array_values( $hosts ),
 		);
 	}
 }

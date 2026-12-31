@@ -245,6 +245,14 @@ class Update_Client {
 			}
 		}
 
+		if ( ! $this->ensure_hostname_registered( $environment, $license ) ) {
+			if ( ! $force ) {
+				$this->remember( $cache_key, array( 'status' => 'error' ), $this->config->error_cache_ttl() );
+				$this->cycle[ $cache_key ] = null;
+			}
+			return null;
+		}
+
 		$package = $this->request_package( $environment, $allow_insecure, $license );
 		if ( null === $package ) {
 			// A failed refresh must not hide a package that is already cached.
@@ -439,6 +447,9 @@ class Update_Client {
 		if ( 200 !== (int) $response['code'] ) {
 			$failure = $this->license_error_from_response( $response, $license );
 			if ( null !== $failure ) {
+				if ( $this->registers_hosts_per_site() && Site_Context::is_hostname_error( $failure['code'] ) ) {
+					return null;
+				}
 				$this->licenses->record_update_error( $failure );
 			}
 			return null;
@@ -674,8 +685,70 @@ class Update_Client {
 		}
 
 		$this->licenses->save_result( $key, $result, empty( $result['valid'] ) );
+		if ( ! empty( $result['valid'] ) ) {
+			$site_url = isset( $environment['site_url'] ) && is_string( $environment['site_url'] ) ? $environment['site_url'] : '';
+			$this->licenses->remember_host( Site_Context::hostname( $site_url ) );
+		}
 
 		return ! empty( $result['valid'] );
+	}
+
+	/**
+	 * Register this hostname when a per-site plugin has not validated it yet.
+	 *
+	 * The license server records a seat on validate, not on the update check.
+	 * A second subdomain therefore has to validate before its first check.
+	 * Hostname-only failures do not revoke the network license.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<string,mixed> $environment Runtime values.
+	 * @param string              $license     Resolved license key.
+	 * @return bool Whether the update check may continue.
+	 */
+	private function ensure_hostname_registered( array $environment, $license ) {
+		if ( ! $this->registers_hosts_per_site() ) {
+			return true;
+		}
+
+		$site_url = isset( $environment['site_url'] ) && is_string( $environment['site_url'] ) ? $environment['site_url'] : '';
+		$hostname = Site_Context::hostname( $site_url );
+		if ( '' === $hostname || $this->licenses->has_host( $hostname ) ) {
+			return true;
+		}
+
+		$result = $this->validate_license( $license, $environment );
+		if ( empty( $result['answered'] ) ) {
+			return false;
+		}
+
+		if ( ! empty( $result['valid'] ) ) {
+			$this->licenses->save_result( $license, $result, false );
+			$this->licenses->remember_host( $hostname );
+			return true;
+		}
+
+		$code = isset( $result['code'] ) && is_string( $result['code'] ) ? $result['code'] : '';
+		if ( Site_Context::is_hostname_error( $code ) ) {
+			return false;
+		}
+
+		$this->licenses->save_result( $license, $result, true );
+
+		return false;
+	}
+
+	/**
+	 * Whether this product takes a seat for each subsite hostname.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return bool
+	 */
+	private function registers_hosts_per_site() {
+		return Site_Context::is_multisite()
+			&& Config::TYPE_PLUGIN === $this->config->type()
+			&& ! Site_Context::plugin_is_network_active( $this->config );
 	}
 
 	/**
