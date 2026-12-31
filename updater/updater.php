@@ -924,12 +924,7 @@ class Updater {
 			}
 		}
 
-		$site_url = '';
-		if ( function_exists( 'home_url' ) ) {
-			$site_url = (string) home_url();
-		} elseif ( function_exists( 'site_url' ) ) {
-			$site_url = (string) site_url();
-		}
+		$site_url   = Site_Context::site_url( $this->config );
 		$wp_version = function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'version' ) : '';
 
 		return array(

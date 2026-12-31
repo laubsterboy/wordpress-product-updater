@@ -37,6 +37,7 @@ abstract class Updater_Test_Case extends TestCase {
 		$GLOBALS['infinitum_test_deleted_files']       = array();
 		$GLOBALS['infinitum_test_installing']          = false;
 		$GLOBALS['infinitum_test_options']             = array();
+		$GLOBALS['infinitum_test_site_options']        = array();
 		$GLOBALS['infinitum_test_transients']          = array();
 		$GLOBALS['infinitum_test_user_meta']           = array();
 		$GLOBALS['infinitum_test_hook_callbacks']      = array();
@@ -44,6 +45,12 @@ abstract class Updater_Test_Case extends TestCase {
 		$GLOBALS['infinitum_test_redirects']           = array();
 		$GLOBALS['infinitum_test_caps']                = array();
 		$GLOBALS['infinitum_test_did_actions']         = array();
+		$GLOBALS['infinitum_test_multisite']           = false;
+		$GLOBALS['infinitum_test_network_admin']       = false;
+		$GLOBALS['infinitum_test_home_url']            = 'https://customer-site.com';
+		$GLOBALS['infinitum_test_site_url']            = 'https://customer-site.com';
+		$GLOBALS['infinitum_test_network_home_url']    = 'https://customer-site.com';
+		$GLOBALS['infinitum_test_network_plugins']     = array();
 		unset( $GLOBALS['product_manager_client_updater_v1'] );
 		$_POST = array();
 		$_GET  = array();
@@ -80,6 +87,9 @@ abstract class Updater_Test_Case extends TestCase {
 			),
 			false
 		);
+
+		$parsed = Config::from_array( $config );
+		$store->remember_host( \ProductManager\ClientUpdater\V1\Site_Context::hostname( \ProductManager\ClientUpdater\V1\Site_Context::site_url( $parsed ) ) );
 
 		return $store;
 	}
